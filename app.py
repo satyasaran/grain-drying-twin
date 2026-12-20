@@ -22,6 +22,7 @@ import matplotlib.tri as mtri
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(ROOT, "twin"))
 MODEL_DIR = os.path.join(ROOT, "model")
+ASSETS = os.path.join(ROOT, "assets")
 MODEL_TAG = "T1200_hybrid_twin8"
 T_OUT = np.linspace(0.0, 1200.0, 49)          # output times (every 25 s)
 
@@ -129,6 +130,7 @@ def axis_profiles(res, k, a_mm, b_mm, n=161):
 
 
 # ------------------------------------------------------------------ sidebar: inputs
+st.sidebar.image(os.path.join(ASSETS, "process.jpg"), width="stretch")
 st.sidebar.title("🌾 Inputs")
 st.sidebar.caption("All sliders are limited to the range the model was trained on.")
 
@@ -218,6 +220,8 @@ st.markdown(
     "physics-informed DeepONet trained only on the governing heat and mass transfer equations "
     "(no simulation data). Change the grain, the drying air or the initial moisture on the left: "
     f"one prediction of the full fields takes about **{1000 * res['query_s']:.0f} ms**.")
+with st.expander("How the digital twin works", expanded=True):
+    st.image(os.path.join(ASSETS, "overview.jpg"), width="stretch")
 for m in warnings:
     st.warning(m)
 
@@ -237,8 +241,8 @@ c[2].metric("Steepest moisture gradient at 20 min", f"{grad_end:.2f} kg/kg per m
 st.caption(f"Equilibrium moisture of this air M_e = {Me:.3f} d.b. ({db_to_wb(Me):.1f} % w.b.) · heat transfer "
            f"coefficient h = {res['h']:.1f} W/m²K · grain {2 * a:.2f} × {2 * b:.2f} mm")
 
-tabs = st.tabs(["Drying curves", "Internal fields", "Axis profiles", "Initial moisture", "Check against FEM",
-                "About the model"])
+tabs = st.tabs(["Drying curves", "Internal fields", "Axis profiles", "Initial moisture", "Energy & carbon footprint",
+                "Check against FEM", "About the model"])
 
 # ------------------------------------------------------------------ tab: curves
 with tabs[0]:
@@ -297,13 +301,123 @@ with tabs[3]:
     st.caption(f"Mean {m0.mean():.3f}, min {m0.min():.3f}, max {m0.max():.3f} kg/kg d.b. White dots: the 81 "
                "sensors whose values the network reads; the field between them is a smooth interpolation.")
 
-# ------------------------------------------------------------------ tab: FEM check
+
+# ------------------------------------------------------------------ tab: energy & carbon
+FUELS = {"Natural gas burner": 0.20, "LPG burner": 0.23, "Diesel / heating-oil burner": 0.27,
+         "Rice husk or other biomass (biogenic CO₂ not counted)": 0.0, "Electric heating (enter your grid factor)": 0.29}
+
 with tabs[4]:
+    hc1, hc2 = st.columns([1, 1.25], vertical_alignment="center")
+    hc1.image(os.path.join(ASSETS, "sustainability.jpg"), width="stretch")
+    hc2.subheader("1 · Drying energy and CO₂ of the process")
+    hc2.markdown("The twin gives how much water leaves the grain and how much the grain heats up. From that, the "
+                 "heat the grain takes up follows directly; the fuel a dryer burns for it depends on the dryer's "
+                 "thermal efficiency and the heat source, which you set below.")
+    e1, e2, e3, e4 = st.columns(4)
+    t_dry = e1.select_slider("Drying time (s)", options=[int(x) for x in t[1:]], value=int(t[-1]))
+    batch = e2.number_input("Batch of wet paddy (t)", 0.1, 1000.0, 1.0, 0.1)
+    eff = e3.slider("Dryer thermal efficiency (%)", 10, 100, 50, 5,
+                    help="Share of the fuel's heat that ends up in the grain; the rest leaves with the exhaust air "
+                         "and through the walls. Use your dryer's measured value if you know it.") / 100.0
+    fuel = e4.selectbox("Heat source", list(FUELS))
+    ef = st.number_input("Emission factor of the heat source (kg CO₂ per kWh of heat supplied)", 0.0, 2.0,
+                         FUELS[fuel], 0.01, key=f"ef_{fuel}",
+                         help="Approximate combustion values are pre-filled; replace them with the factor that "
+                              "applies to your fuel or electricity supply.")
+
+    m_dry = 1000.0 * batch / (1.0 + M0bar)                          # kg dry solids in the batch
+    water_t = m_dry * (M0bar - Mm)                                  # kg water removed, over time
+    q_lat = water_t * tw.H_T / 3.6e6                                # kWh, evaporation
+    q_sen = 1000.0 * batch * tw.CP_P * (Tm - tw.T0) / 3.6e6         # kWh, heating of the grain
+    q_in = (q_lat + q_sen) / eff                                    # kWh of fuel / heat supplied
+    co2 = q_in * ef                                                 # kg CO2
+    k = int(np.argmin(np.abs(t - t_dry)))
+    sec = q_in[k] * 3.6 / water_t[k] if water_t[k] > 0 else float("nan")
+
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric("Water removed", f"{water_t[k]:,.1f} kg")
+    m2.metric("Heat taken up by the grain", f"{q_lat[k] + q_sen[k]:,.1f} kWh",
+              help=f"Evaporation {q_lat[k]:,.1f} kWh + heating of the grain {q_sen[k]:,.1f} kWh.")
+    m3.metric("Heat supplied by the dryer", f"{q_in[k]:,.1f} kWh")
+    m4.metric("CO₂ emitted", f"{co2[k]:,.1f} kg")
+    m5.metric("Specific energy (MJ/kg water)", f"{sec:.2f}",
+              help=f"Heat supplied per kg of water removed. The latent heat alone is {tw.H_T / 1e6:.1f} MJ/kg.")
+
+    fig = make_subplots(rows=1, cols=2, subplot_titles=("Water removed (kg)", "Cumulative CO₂ (kg)"))
+    fig.add_trace(go.Scatter(x=t / 60, y=water_t, line=dict(width=3, color="#1F6F78"), name="water"), 1, 1)
+    fig.add_trace(go.Scatter(x=t / 60, y=co2, line=dict(width=3, color="#4E7D2E"), name="CO₂"), 1, 2)
+    fig.add_vline(x=t[k] / 60, line_dash="dot", line_color="gray")
+    fig.update_xaxes(title_text="time (min)")
+    fig.update_layout(height=320, showlegend=False, margin=dict(t=40, b=10))
+    st.plotly_chart(fig, width="stretch")
+    st.caption(f"Batch of {batch:g} t wet paddy at {M0bar:.3f} d.b. ({m_dry:,.0f} kg dry solids), treated as a thin "
+               "layer in which every kernel dries like the simulated one. Only the heat that reaches the grain is "
+               "computed; fan electricity, exhaust losses beyond the efficiency factor and bed-depth effects are "
+               "not included. Indicative values for comparing drying conditions, not an emissions inventory.")
+
+    st.divider()
+    st.subheader("2 · Computing footprint of the twin compared with FEM")
+    st.markdown("Training the network costs energy once; each prediction then costs far less than a finite element "
+                "solution. The break-even point is the number of predictions after which the twin has used less "
+                "energy in total than running FEM every time.")
+    meta = tw.META
+    e_train = float(meta.get("train_energy_kwh", float("nan")))
+    co2_train = float(meta.get("train_co2_kg", float("nan")))
+    g1, g2 = st.columns(2)
+    p_dev = g1.slider("Average power of the computer running the queries (W)", 5, 300, 30, 5)
+    grid = g2.number_input("Grid emission factor (kg CO₂ per kWh)", 0.0, 1.5,
+                           round(co2_train / e_train, 3) if e_train > 0 else 0.3, 0.01)
+    if st.button("Measure the FEM time for the current inputs"):
+        with st.spinner("Solving with FEM ..."):
+            st.session_state["fem_s"] = run_fem(round(a, 4), round(b, 4), round(Tg, 3), round(v, 4), round(RH, 5),
+                                                tuple(np.round(m0, 6)))["query_s"]
+    t_twin, t_fem = res["query_s"], st.session_state.get("fem_s")
+    e_twin = p_dev * t_twin / 3.6e6
+    n1, n2, n3, n4 = st.columns(4)
+    n1.metric("Training, one-off", f"{1000 * e_train:.0f} Wh",
+              help=f"{meta.get('train_steps', 0):,} steps in {meta.get('train_wall_s', 0) / 60:.0f} min on "
+                   f"{meta.get('device_kind', 'accelerator')}; estimated, not metered.")
+    n2.metric("Twin, per prediction", f"{1e6 * e_twin:.1f} mWh",
+              help=f"{1000 * t_twin:.0f} ms at {p_dev} W.")
+    if t_fem is None:
+        n3.metric("FEM, per solution", "not measured yet")
+        st.info("Click the button above (or run FEM in the 'Check against FEM' tab) to measure the FEM time and "
+                "compute the break-even point.")
+    else:
+        e_fem = p_dev * t_fem / 3.6e6
+        n3.metric("FEM, per solution", f"{1e6 * e_fem:.1f} mWh",
+                  help=f"{t_fem:.1f} s at {p_dev} W.")
+        if e_fem > e_twin:
+            n_be = e_train / (e_fem - e_twin)
+            n4.metric("Break-even (predictions)", f"{n_be:,.0f}",
+                      help="After this many predictions the twin (training included) has used less energy than FEM.")
+            nq = np.logspace(0, 6, 121)
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(x=nq, y=1000 * (e_train + nq * e_twin), name="twin (training + queries)",
+                                     line=dict(width=3, color="#1F6F78")))
+            fig.add_trace(go.Scatter(x=nq, y=1000 * nq * e_fem, name="FEM", line=dict(width=3, color="#A23B2A")))
+            fig.add_vline(x=n_be, line_dash="dot", line_color="gray", annotation_text="break-even")
+            fig.update_xaxes(type="log", title_text="number of predictions")
+            fig.update_yaxes(type="log", title_text="cumulative energy (Wh)")
+            fig.update_layout(height=340, margin=dict(t=20, b=10), legend=dict(orientation="h", y=-0.3))
+            st.plotly_chart(fig, width="stretch")
+            n_ref = 10000
+            sav = 100 * (1 - (e_train + n_ref * e_twin) / (n_ref * e_fem))
+            st.markdown(f"**CO₂:** training {1000 * co2_train:.0f} g (one-off) · twin {1e6 * e_twin * grid:.2f} mg "
+                        f"per prediction · FEM {1e6 * e_fem * grid:.2f} mg per solution.")
+            st.caption(f"At {n_ref:,} predictions the twin saves {sav:.1f} % of the energy and CO₂ of FEM. Times are "
+                       "measured on the server running this app, so the numbers change with the hardware.")
+        else:
+            n4.metric("Break-even", "none: FEM was as fast")
+
+# ------------------------------------------------------------------ tab: FEM check
+with tabs[5]:
     st.markdown("Solve the same equations with the finite element reference (P1 elements, backward Euler) and "
                 "compare. This takes a few seconds to a minute on the shared server.")
     if st.button("Run FEM for the current inputs"):
         with st.spinner("Solving with FEM ..."):
             fem = run_fem(round(a, 4), round(b, 4), round(Tg, 3), round(v, 4), round(RH, 5), tuple(np.round(m0, 6)))
+        st.session_state["fem_s"] = fem["query_s"]
         wn = fem["node_w"]
         eT = np.sqrt(((res["T"] - fem["T"]) ** 2) @ wn) / (Tg - tw.T0) * 100
         eM = np.sqrt(((res["M"] - fem["M"]) ** 2) @ wn) / (M0bar - Me) * 100
@@ -332,7 +446,10 @@ with tabs[4]:
             (dM, "|ΔM|", "magma", 0, None)], suptitle="Moisture at 20 min"))
 
 # ------------------------------------------------------------------ tab: about
-with tabs[5]:
+with tabs[6]:
+    ca, cb = st.columns([1.85, 1])
+    ca.image(os.path.join(ASSETS, "network.jpg"), width="stretch")
+    cb.image(os.path.join(ASSETS, "physics.jpg"), width="stretch")
     st.markdown(f"""
 **Model.** Hybrid physics-informed DeepONet (Das, Changdar, Mukhopadhyay and De). For each input the closures
 (heat and mass transfer coefficients, equilibrium moisture) and an analytic reference (moisture boundary layer in a

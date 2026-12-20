@@ -23,6 +23,14 @@ from 0 to 20 min, profiles along both axes, time to reach a storage target, shar
 than the target, steepest internal moisture gradient, CSV/NPZ downloads, and an optional comparison with the finite
 element (FEM) reference solution for the same inputs.
 
+The **Energy & carbon footprint** tab has two parts:
+
+1. *Drying energy and CO₂ of the process*: water removed, heat taken up by the grain (evaporation plus heating),
+   heat supplied by the dryer for a chosen thermal efficiency, CO₂ for a chosen heat source and emission factor, and
+   specific energy per kg of water, for a batch of wet paddy treated as a thin layer.
+2. *Computing footprint*: one-off training energy and CO₂ (from the model metadata) against the energy of each twin
+   prediction and each FEM solution, measured on the server, with the break-even number of predictions.
+
 ## Repository layout
 
 ```
@@ -30,6 +38,7 @@ app.py                     Streamlit user interface
 twin/prediction.py         model architecture, closures, analytic reference, prediction
 twin/reference.py          FEM reference solver (same equations, same mesh)
 model/*.eqx, *_meta.json   trained weights and metadata (tag T1200_hybrid_twin8)
+assets/                    overview figure and the panels cropped from it
 requirements.txt           pinned dependencies (tested with Python 3.13)
 .streamlit/config.toml     theme and server settings
 ```
