@@ -1,0 +1,9 @@
+[browser]
+gatherUsageStats = false
+
+[theme]
+primaryColor = "#1F6F78"
+base = "light"
+
+[server]
+maxUploadSize = 5

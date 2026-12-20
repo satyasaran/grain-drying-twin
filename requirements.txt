@@ -1,0 +1,10 @@
+# Tested with Python 3.13 (choose 3.13 under "Advanced settings" when deploying on Streamlit Community Cloud)
+streamlit==1.68.0
+jax==0.12.1
+jaxlib==0.12.1
+equinox==0.13.8
+numpy==2.5.3
+scipy==1.18.1
+pandas
+matplotlib==3.11.2
+plotly==7.2.0
