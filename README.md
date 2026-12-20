@@ -80,5 +80,3 @@ are read from the metadata, so a model trained on a wider box widens the sliders
 
 ## Citation
 
-J. Das, S. Changdar, S. Mukhopadhyay, S. De. *Physics-Informed Deep Operator Learning for Sustainable Grain Drying:
-Coupled Heat–Moisture Transport and Energy–Carbon Assessment* (manuscript). Corresponding author: sach@di.ku.dk
